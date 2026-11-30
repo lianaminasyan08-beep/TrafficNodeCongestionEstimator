@@ -1,0 +1,11 @@
+@echo off
+if not exist .venv\Scripts\activate.bat (
+  py -3 -m venv .venv
+  call .venv\Scripts\activate.bat
+  python -m pip install --upgrade pip
+  pip install -r requirements.txt
+) else (
+  call .venv\Scripts\activate.bat
+)
+python main.py
+pause

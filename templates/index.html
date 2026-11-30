@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101a20">
+  <title>Flowstate — Traffic Intelligence</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><span class="brand-mark"><i></i><i></i><i></i></span><span>flowstate<small>TRAFFIC INTELLIGENCE</small></span></a>
+  <div class="top-right"><span class="live-indicator"><i></i> SYSTEM ONLINE</span><span class="node-tag" id="nodeId">Connecting…</span></div>
+</header>
+<main>
+  <section class="welcome">
+    <div><div class="eyebrow">EDGE CONTROL CENTER <span class="dot-sep">/</span> <span id="modeLabel">INITIALIZING</span></div>
+      <h1>One intersection.<br><em>A clearer picture.</em></h1>
+      <p class="intro">A local traffic intelligence node that reads the road, understands congestion and shares important changes with nearby intersections.</p></div>
+    <div class="welcome-side"><div class="clock-label">LOCAL NODE STATUS</div><div class="status-line"><span class="status-orb"></span><strong id="systemStatus">Starting services</strong></div><div class="small-muted">Analysis runs on this machine. No cloud API required.</div></div>
+  </section>
+
+  <section class="top-grid">
+    <article class="card feed-card">
+      <div class="card-head"><div><span class="section-kicker">01 / CAMERA</span><h2>Intersection view</h2><p>Vehicles and monitored road zones</p></div><button class="icon-button" id="restartBtn" title="Restart video"><span>↻</span> Restart feed</button></div>
+      <div class="feed-wrap"><img src="/video_feed" alt="Live annotated intersection video" class="video"><div class="feed-chip"><span></span> LIVE ANALYSIS</div></div>
+      <div class="feed-foot"><span><b class="legend-dot detected"></b> Detected vehicles</span><span><b class="legend-dot lane"></b> Lane boundaries</span><span id="frameLabel">Frame —</span></div>
+    </article>
+    <article class="card congestion-card">
+      <div class="card-head"><div><span class="section-kicker">02 / ROAD CONDITIONS</span><h2>Congestion level</h2><p>Combined lane pressure score</p></div><span class="info-pill">LIVE</span></div>
+      <div class="state-row"><span id="state" class="state-badge">Starting</span><span class="score-caption">CURRENT ESTIMATE</span></div>
+      <div class="score-line"><strong id="score">0<small>%</small></strong><span id="scoreNote">Waiting for road data</span></div>
+      <div class="meter"><div id="meterFill"></div><span class="meter-marker marker-impeded"></span><span class="meter-marker marker-gridlocked"></span></div>
+      <div class="scale-labels"><span>Fluid</span><span>35% · Impeded</span><span>70% · Gridlocked</span></div>
+      <div class="explanation"><span class="spark">✳</span><div><b>Why this result?</b><p id="reason">Collecting the first observations…</p></div></div>
+      <div class="signal-panel"><div><span class="section-kicker">SUGGESTED SIGNAL PLAN</span><strong id="signalPhase">—</strong><p id="signalReason">Waiting for traffic conditions</p></div><div class="signal-time"><strong id="greenSeconds">—</strong><span>seconds<br>green</span></div></div>
+    </article>
+  </section>
+
+  <section class="metrics-grid">
+    <article class="metric-card"><span class="metric-icon">↗</span><span class="metric-label">Vehicles detected</span><strong id="vehicles">—</strong><small>Across monitored lanes</small></article>
+    <article class="metric-card"><span class="metric-icon">▥</span><span class="metric-label">Average occupancy</span><strong id="occupancy">—</strong><small>Estimated road-space use</small></article>
+    <article class="metric-card"><span class="metric-icon">◷</span><span class="metric-label">Detection time</span><strong id="inference">—</strong><small>Per-frame model inference</small></article>
+    <article class="metric-card"><span class="metric-icon">⌁</span><span class="metric-label">Processing rate</span><strong id="fps">—</strong><small>Frames processed per second</small></article>
+  </section>
+
+  <section class="lower-grid">
+    <article class="card">
+      <div class="card-head"><div><span class="section-kicker">03 / SPATIAL ANALYSIS</span><h2>Lane activity</h2><p>See where vehicles are building up</p></div><span class="subtle-tag">PER LANE</span></div>
+      <div id="lanes" class="lane-list"><div class="empty-state">Waiting for lane measurements…</div></div>
+    </article>
+    <article class="card network-card">
+      <div class="card-head"><div><span class="section-kicker">04 / NEIGHBOR NETWORK</span><h2>Connected intersections</h2><p>Local peer-to-peer event exchange</p></div><span class="network-icon">⌘</span></div>
+      <div class="network-overview"><div><strong id="peerCount">0</strong><span>Connected peers</span></div><div><strong id="broadcasts">0</strong><span>Events sent</span></div><div><strong id="received">0</strong><span>Messages received</span></div></div>
+      <div class="peer-list" id="peers"><span class="empty-state">No peer connections yet</span></div>
+      <div class="network-note"><span class="note-icon">i</span><span>Nodes exchange signed-by-origin event metadata over your configured local network. Connect another node to see live delivery.</span></div>
+      <div class="emergency-box"><div><b>Emergency priority test</b><p>Temporarily give one approach priority for 45 seconds.</p></div><div class="emergency-actions"><select id="emergencyLane" aria-label="Choose lane"><option value="lane_1">Lane 1</option><option value="lane_2">Lane 2</option></select><button id="emergencyBtn">Run test</button></div></div>
+    </article>
+  </section>
+
+  <section class="card ledger-card">
+    <div class="card-head"><div><span class="section-kicker">05 / LOCAL AUDIT TRAIL</span><h2>Recent activity</h2><p>Events recorded on this device</p></div><span class="subtle-tag">APPEND-ONLY JSONL</span></div>
+    <div class="table-wrap"><table><thead><tr><th>TIME</th><th>EVENT</th><th>DETAILS</th></tr></thead><tbody id="events"><tr><td colspan="3" class="empty-state">No events recorded yet</td></tr></tbody></table></div>
+  </section>
+  <footer><span>FLOWSTATE <b>·</b> LOCAL EDGE INTELLIGENCE</span><span>Decision support prototype — signal suggestions do not control real traffic lights.</span></footer>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body></html>
