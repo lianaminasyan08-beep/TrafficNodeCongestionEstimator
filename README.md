@@ -1,6 +1,6 @@
 # Flowstate — Decentralized Traffic Node Congestion Estimator
 
-A local edge-style traffic intelligence prototype. It reads intersection video, detects and tracks vehicles with YOLOv8-nano, measures configured lane zones, applies a transparent spatial-temporal knowledge model, recommends signal timing, exchanges events with neighboring nodes over a real TCP peer-to-peer transport, and keeps a local append-only JSONL ledger.
+A local edge-style traffic intelligence prototype. It reads intersection video, detects and tracks vehicles with YOLOv8-nano, measures configured lane zones, applies a transparent spatial-temporal knowledge model, recommends signal timing, exchanges signed events with neighboring nodes over libp2p GossipSub, and keeps a local append-only JSONL ledger.
 
 ## What is implemented
 
@@ -13,12 +13,13 @@ A local edge-style traffic intelligence prototype. It reads intersection video, 
 | Knowledge layer | Explicit vehicle weights, time-of-day weights, lane pressure and rule explanations |
 | Traffic states | Fluid (<35), Impeded (35–69.99), Gridlocked (>=70) |
 | Adaptive signal recommendation | Lane-demand-based local recommendation; emergency override test |
-| Network events | Actual TCP peer-to-peer message exchange between separate processes/machines |
+| Neighbor network | libp2p peers on the local network: persistent Peer IDs, Noise encryption, mDNS or bootstrap discovery, automatic reconnection |
+| Network events | Signed GossipSub messages with schema, expiry, replay and rate checks; advisory rerouting recommendations |
 | 80% trigger | Broadcast on state transition and when score crosses the configured 80% threshold |
-| Audit trail | Local append-only JSON Lines event ledger |
+| Audit trail | Local append-only JSON Lines event ledger; network records also in SQLite |
 | User interface | Responsive dashboard, live feed, animated congestion meter, lane activity, network status and event history |
 
-**Networking honesty:** the included P2P transport is real TCP peer-to-peer communication on a local network, not the libp2p protocol. Python libp2p implementations have a different host/discovery/security lifecycle; this project does not claim libp2p compliance. The transport boundary is isolated in `networking/p2p_node.py` so a libp2p adapter can replace it without rewriting the dashboard or knowledge engine. If your instructor requires libp2p specifically, this item must be demonstrated with a libp2p host and peer IDs before claiming it is complete.
+**Networking:** neighbor communication uses [py-libp2p](https://github.com/libp2p/py-libp2p) 0.8.3. No server or cloud service is involved, remote messages cannot control signals, and traffic monitoring continues when no peer is reachable. Setup, security and limitations are in [docs/p2p.md](docs/p2p.md).
 
 ## Run it quickly (dashboard demo mode)
 
@@ -86,25 +87,33 @@ If both files exist and `TRAFFIC_DEMO_MODE` is not forced on, the app uses YOLO 
 
 Edit `LANE_CONFIG` in `config.py`. Coordinates are normalized to 0–1 relative to the resized frame. The starter polygons are illustrative and must be adjusted to your camera perspective. Occupancy is the sum of detected bounding-box areas divided by lane polygon area, capped at 100%; it is a visual proxy, not calibrated physical road occupancy.
 
-## Actual P2P: connect two independent nodes
+## Connect two nodes (libp2p)
 
-Each process listens on its own TCP port. Peer endpoints are configured as comma-separated `node_id@host:port` entries. Messages are newline-delimited JSON. A node broadcasts state transitions and emergency-test events to configured peers; a receiver records incoming messages in its local ledger and exposes recent messages via `/api/peers`.
+Nodes with the same `P2P_NETWORK_ID` discover each other on the local network through mDNS. Every node needs its own `TRAFFIC_NODE_ID`; on one computer it also needs its own ports.
 
 Example with two nodes on the same computer (run in two terminals).
 
 **Terminal 1 — node A**
 ```bash
-TRAFFIC_NODE_ID=intersection_A TRAFFIC_PORT=5001 P2P_PORT=5101 P2P_PEERS=intersection_B@127.0.0.1:5102 TRAFFIC_DEMO_MODE=demo python main.py
+TRAFFIC_NODE_ID=intersection_A TRAFFIC_PORT=5001 P2P_PORT=5101 TRAFFIC_LEDGER=data/ledger_A.jsonl TRAFFIC_DEMO_MODE=demo python main.py
 ```
 
 **Terminal 2 — node B**
 ```bash
-TRAFFIC_NODE_ID=intersection_B TRAFFIC_PORT=5002 P2P_PORT=5102 P2P_PEERS=intersection_A@127.0.0.1:5101 TRAFFIC_DEMO_MODE=demo python main.py
+TRAFFIC_NODE_ID=intersection_B TRAFFIC_PORT=5002 P2P_PORT=5102 TRAFFIC_LEDGER=data/ledger_B.jsonl TRAFFIC_DEMO_MODE=demo python main.py
 ```
 
-Open dashboards at `http://127.0.0.1:5001` and `http://127.0.0.1:5002`. Click **Run test** on one dashboard or wait for a state transition. The other node should record a `P2P_MESSAGE_RECEIVED` event. On separate machines, replace `127.0.0.1` with the reachable LAN address of the peer and allow the configured TCP ports through the local firewall.
+Open dashboards at `http://127.0.0.1:5001` and `http://127.0.0.1:5002`. Click **Run test** on one dashboard or wait for a state transition. The other node should record a `P2P_MESSAGE_RECEIVED` event.
 
-Do not expose this prototype port directly to the public internet. The sample TCP transport has no encryption, peer authentication, authorization, or replay protection. Use only on a trusted local network. For production, add authenticated encrypted transport, peer identity, message validation, rate limits, reconnect/backoff policy, and replay protection.
+On separate machines, allow TCP 5101 and UDP 5353 through the firewall. Where multicast is blocked, run `python -m networking.p2p` to print a node's address and give it to the others in `P2P_BOOTSTRAP`.
+
+To check three nodes automatically, including relaying, rejection of bad messages and reconnection:
+
+```bash
+python scripts/simulate_p2p.py
+```
+
+By default any device on the LAN with the same network ID can publish. Set `P2P_TRUSTED_PEERS` to restrict this, and do not expose the port to the public internet. See [docs/p2p.md](docs/p2p.md) for Windows commands, all settings and the message format. The earlier TCP transport remains available with `P2P_TRANSPORT=tcp` and `P2P_PEERS`; it has no encryption or authentication.
 
 ## Knowledge-engine calculation
 
@@ -131,7 +140,7 @@ The dashboard button injects a clearly labelled simulated emergency report and t
 | `/video_feed` | GET | Annotated MJPEG stream |
 | `/api/metrics` | GET | Current traffic, inference, signal and peer metrics |
 | `/api/events` | GET | Recent local ledger events |
-| `/api/peers` | GET | Peer status and received messages |
+| `/api/peers` | GET | Peer status, received messages, neighbor states and rerouting recommendations |
 | `/api/health` | GET | Node health |
 | `/api/restart` | POST | Restart video / tracker |
 | `/api/simulate/emergency` | POST | Inject a demo emergency report |
@@ -141,11 +150,12 @@ The dashboard button injects a clearly labelled simulated emergency report and t
 ```bash
 python -m compileall .
 python -m unittest discover -s tests -v
+python scripts/simulate_p2p.py
 ```
 
 ## Important limitations
 
-- TCP peer-to-peer is not libp2p. No distributed consensus is implemented.
+- Neighbor delivery is best effort on a local network. No distributed consensus is implemented; see [the networking limitations](docs/p2p.md#limitations).
 - The signal controller only generates recommendations; it is not connected to physical traffic lights.
 - Emergency reports are simulated; standard COCO weights do not identify emergency vehicles.
 - Occupancy is a bounding-box/polygon proxy; speed is not reported in km/h.

@@ -2,3 +2,6 @@ flask>=3.0,<4
 numpy>=1.24
 opencv-python>=4.8
 ultralytics>=8.2
+libp2p==0.8.3
+# 2.3.3 is the newest miniupnpc (a libp2p dependency) with prebuilt Windows wheels.
+miniupnpc==2.3.3; sys_platform == "win32"
