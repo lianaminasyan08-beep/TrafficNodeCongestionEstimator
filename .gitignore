@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 .DS_Store
 data/*.jsonl
+data/p2p/
 models/*.pt
 videos/*.mp4
 .env

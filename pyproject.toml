@@ -1,9 +1,10 @@
 [project]
 name = "flowstate-decentralized-traffic-node"
 version = "2.0.0"
-description = "Local traffic intelligence with contextual inference and TCP peer-to-peer events"
+description = "Local traffic intelligence with contextual inference and libp2p neighbor events"
 requires-python = ">=3.10"
-dependencies = ["flask>=3.0,<4", "numpy>=1.24", "opencv-python>=4.8", "ultralytics>=8.2"]
+dependencies = ["flask>=3.0,<4", "numpy>=1.24", "opencv-python>=4.8", "ultralytics>=8.2",
+  "libp2p==0.8.3", "miniupnpc==2.3.3; sys_platform == 'win32'"]
 
 [tool.ruff]
 line-length = 100

@@ -12,7 +12,8 @@ from detection.tracker import VehicleTracker
 from knowledge.inference import KnowledgeEngine
 from ledger.event_logger import EventLedger
 from networking.broadcaster import Broadcaster
-from networking.p2p_node import P2PNetwork, TrafficNode
+from networking.factory import create_network
+from networking.p2p_node import TrafficNode
 from traffic.lane_manager import LaneManager
 from traffic.metrics import build_traffic_snapshot
 from config import *
@@ -25,7 +26,7 @@ latest = {
     "status":"starting", "mode":"initializing", "node_id":NODE_ID,
     "congestion":{"state":"Unknown","score":0,"reasons":[]}, "traffic":{},
     "signal":{"phase":"NORTH_SOUTH_GREEN","green_seconds":30,"reason":"Baseline recommendation"},
-    "network":{"connected_peers":[],"broadcasts":0,"last_event":None,"transport":"TCP peer-to-peer"},
+    "network":{"connected_peers":[],"broadcasts":0,"last_event":None,"transport":""},
     "processing":{"fps":0,"inference_ms":0,"frame_processing_ms":0,"frame_number":0},
     "decision":{}, "events":[]
 }
@@ -44,7 +45,9 @@ knowledge = KnowledgeEngine()
 signal_controller = SignalController()
 ledger = EventLedger(LEDGER_PATH)
 node = TrafficNode(NODE_ID)
-network = P2PNetwork(node, P2P_HOST, P2P_PORT, P2P_PEERS, ledger)
+network = create_network(node, ledger, NODE_ID, P2P_HOST, P2P_PORT, P2P_PEERS,
+                         CONGESTION_BROADCAST_THRESHOLD)
+transport_name = getattr(network, "transport_name", "TCP peer-to-peer")
 broadcaster = Broadcaster(network, node, ledger)
 
 def initialize():
@@ -63,6 +66,7 @@ def initialize():
         demo_mode = True
         print("Demo mode: add videos/intersection.mp4 and models/yolov8n.pt for YOLO mode.")
     network.start()
+    latest["network"]["transport"]=transport_name
     latest.update({"status":"running","mode":"DEMO DATA" if demo_mode else "YOLOv8n"})
     ledger.append("NODE_STARTED", {"node_id":NODE_ID,"mode":latest["mode"],
                                     "p2p_port":P2P_PORT,"configured_peers":[p["id"] for p in P2P_PEERS]})
@@ -107,6 +111,8 @@ def process_frame(frame, injected_detections=None):
     if time.time() < emergency_until and emergency_lane:
         signal=signal_controller.emergency_override(emergency_lane)
         decision["emergency_present"]=True
+    if hasattr(network,"observe"):
+        network.observe(snapshot,congestion,decision)
     crossed=(congestion["score"]>=CONGESTION_BROADCAST_THRESHOLD and
              last_broadcast_score<CONGESTION_BROADCAST_THRESHOLD)
     event=None
@@ -132,7 +138,7 @@ def process_frame(frame, injected_detections=None):
             "node_id":NODE_ID,"congestion":congestion,"traffic":snapshot,
             "decision":decision,"signal":signal,
             "network":{"connected_peers":network.peer_ids(),"broadcasts":broadcaster.broadcast_count,
-                       "last_event":broadcaster.last_event,"transport":"TCP peer-to-peer",
+                       "last_event":broadcaster.last_event,"transport":transport_name,
                        "received_messages":len(node.recent(200))},
             "processing":{"fps":round(1000/elapsed,2) if elapsed else 0,
                           "inference_ms":round(inference_ms,2),
@@ -174,7 +180,8 @@ def api_events(): return jsonify(ledger.recent(100))
 @app.route("/api/peers")
 def api_peers():
     return jsonify({"node_id":NODE_ID,"listen_port":P2P_PORT,"peers":network.peer_ids(),
-                    "messages":node.recent(50)})
+                    "messages":node.recent(50),"transport":transport_name,
+                    "p2p":network.status() if hasattr(network,"status") else None})
 @app.route("/api/restart",methods=["POST","GET"])
 @app.route("/restart",methods=["POST","GET"])
 def restart_video():

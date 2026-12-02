@@ -22,21 +22,31 @@ Camera video / demo frame
                                 |
                    +------------+-------------+
                    |                          |
-             TCP P2P peers              Local JSONL ledger
+       libp2p node (own thread)         Local JSONL ledger
                    |
-          Neighbor event inbox
+        Signed GossipSub messages  <----> neighboring nodes
+                   |
+          Validation (identity, schema, expiry, replay, rate)
+                   |
+          +--------+---------------------+
+          |                              |
+   Neighbor event inbox       Advisory rerouting recommendation
+                              (also uses local measurements)
+
+Network events are recorded in SQLite and the JSONL ledger.
+Neighbor data has no path to the signal controller.
 ```
 
 ## Explain the P2P demo
 
-1. Each running application process has its own node ID and TCP listening port.
-2. `P2P_PEERS` supplies the node ID, host and port of each known neighbor.
-3. On a state transition, the node serializes a small JSON event and sends it to each configured peer.
-4. The peer accepts the TCP connection, parses the newline-delimited JSON message and adds it to its in-memory inbox.
-5. The receiving node writes a `P2P_MESSAGE_RECEIVED` record to its own local ledger.
-6. The dashboard shows connected peer IDs, sent event count and received message count.
+1. Each running application has a node ID and a persistent libp2p Peer ID derived from its own key.
+2. Nodes find each other through mDNS or a configured bootstrap address and open Noise-encrypted connections.
+3. On a state transition, threshold crossing, density surge or emergency report, the node signs an aggregated JSON event and publishes it to a GossipSub topic.
+4. Receiving nodes check the sender, signature, schema, expiry, duplicates and rate before accepting it. Accepted messages can be relayed to further nodes.
+5. The receiver records the event locally and, for severe congestion, combines it with its own measurements to produce advisory rerouting information.
+6. If a neighbor disappears, the node keeps monitoring and reconnects with increasing delays.
 
-This is a decentralized message exchange between separate processes. It does not include libp2p peer identity, DHT discovery, pubsub, encryption, consensus or Byzantine fault tolerance. Do not describe it as a libp2p network.
+This is decentralized messaging between neighboring nodes. It does not include DHT discovery, NAT traversal, distributed consensus or Byzantine fault tolerance. Full details are in [p2p.md](p2p.md).
 
 ## Suggested presentation sequence
 
@@ -44,7 +54,7 @@ This is a decentralized message exchange between separate processes. It does not
 - Point to the lane polygons and explain how a vehicle is assigned to a lane by its center point.
 - Explain that the knowledge engine uses occupancy, class weights and time-of-day context.
 - Show a congestion state and the signal timing recommendation.
-- Start a second node on another port and demonstrate the network connection.
+- Start a second node with its own node ID and ports and demonstrate the network connection (`/api/peers`).
 - Click **Run test** to send an emergency-priority report. Show the sender ledger and receiver ledger.
 - Explain that emergency detection is simulated in this prototype and that the standard COCO YOLO model does not provide an emergency vehicle class.
 - Finish by explaining that the controller is a recommendation only, not connected to real traffic signals.

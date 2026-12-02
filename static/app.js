@@ -29,7 +29,7 @@ function render(data){
   const net=data.network||{}, peers=net.connected_peers||[];
   $("peerCount").textContent=peers.length;$("broadcasts").textContent=net.broadcasts??0;
   $("received").textContent=net.received_messages??0;
-  $("peers").innerHTML=peers.length?peers.map(p=>`<span class="peer-chip"><i></i>${safe(p)}</span>`).join(""):'<span class="empty-state">No peers connected · configure P2P_PEERS to connect another node</span>';
+  $("peers").innerHTML=peers.length?peers.map(p=>`<span class="peer-chip"><i></i>${safe(p)}</span>`).join(""):'<span class="empty-state">No peers connected · start another node on this network or set P2P_BOOTSTRAP</span>';
   $("events").innerHTML=(data.events||[]).slice(0,12).map(e=>`<tr><td>${clock(e.timestamp||Date.now()/1000)}</td><td>${safe(e.event_type)}</td><td>${safe(JSON.stringify(e.payload||{}).slice(0,210))}</td></tr>`).join("")||'<tr><td colspan="3" class="empty-state">No events recorded yet</td></tr>';
 }
 async function refresh(){try{const r=await fetch("/api/metrics",{cache:"no-store"});if(r.ok)render(await r.json())}catch(e){$("systemStatus").textContent="Reconnecting…"}}
