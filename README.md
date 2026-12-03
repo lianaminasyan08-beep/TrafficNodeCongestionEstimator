@@ -113,6 +113,12 @@ To check three nodes automatically, including relaying, rejection of bad message
 python scripts/simulate_p2p.py
 ```
 
+To see the minimal proof (two independent processes, two different Peer IDs, one congestion event published by the first and displayed by the second, both recording it):
+
+```bash
+python scripts/demo_two_nodes.py
+```
+
 By default any device on the LAN with the same network ID can publish. Set `P2P_TRUSTED_PEERS` to restrict this, and do not expose the port to the public internet. See [docs/p2p.md](docs/p2p.md) for Windows commands, all settings and the message format. The earlier TCP transport remains available with `P2P_TRANSPORT=tcp` and `P2P_PEERS`; it has no encryption or authentication.
 
 ## Knowledge-engine calculation

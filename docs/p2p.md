@@ -172,12 +172,11 @@ The publisher copies states, scores and lane measurements from the existing pipe
 
 ### Topics
 
-The name on the network is `<network ID>/<topic>`, for example `flowstate-local/traffic/intersection/state`.
+The name on the network is `<network ID>/<topic>`, for example `flowstate-local/traffic/congestion`.
 
 | Topic | Event types | Sent when |
 |---|---|---|
-| `traffic/intersection/state` | `TRAFFIC_STATE_CHANGED` | The classified state changes, such as Fluid → Impeded or Impeded → Gridlocked |
-| `traffic/intersection/congestion` | `CONGESTION_THRESHOLD_EXCEEDED` | The score rises to `CONGESTION_BROADCAST_THRESHOLD` (80) or above |
+| `traffic/congestion` | `TRAFFIC_STATE_CHANGED`, `CONGESTION_THRESHOLD_EXCEEDED` | The classified state changes (such as Fluid → Impeded or Impeded → Gridlocked), or the score rises to `CONGESTION_BROADCAST_THRESHOLD` (80) or above |
 | `traffic/intersection/events` | `VEHICLE_DENSITY_SURGE`, `EMERGENCY_VEHICLE_REPORTED` | Vehicle count jumps within 30 s (by at least 5 and to 1.5 times the low point), or the application raises an emergency report |
 | `traffic/intersection/rerouting` | `REROUTING_RECOMMENDATION` | A neighbor reports a state change or threshold crossing that is severe |
 | `traffic/network/status` | `NODE_STATUS` | A neighbor appears, then every 15 s |
@@ -208,24 +207,26 @@ Messages are JSON. This is a complete example:
   "message_id": "c162625085e24dc7b845e6ef9e6d4e95",
   "protocol_version": "1.0",
   "network_id": "flowstate-local",
-  "sender_peer_id": "12D3KooWCu3Hs74fFx9LunRg9ngSNtdwKhUviZHKiV3i51m6AJ9m",
+  "sender_peer_id": "12D3KooWHpVjvpPSUwVbq3UewiUhRzFunP13WpM1pcNwdRjGLGNC",
   "node_id": "intersection_A",
   "intersection_id": "intersection_A",
   "sequence": 1796112000001,
   "event_type": "CONGESTION_THRESHOLD_EXCEEDED",
   "timestamp": 1796112000.0,
+  "timestamp_iso": "2026-12-01T08:00:00.000+00:00",
   "expires_at": 1796112060.0,
   "traffic_state": "Gridlocked",
   "congestion_percent": 91.0,
+  "recommended_action": "REROUTE",
   "lanes": {
     "lane_1": {"vehicle_count": 12, "occupancy": 96.0, "score": 93.5}
   },
   "details": {"threshold": 80.0},
-  "signature": "gpvhpxTNTXkBRGB3hrSgdLI82tL74CMX4wYHjPOUJXEim4nduhcX8kkqDloTUmEwZSZ3nC+AJhhxJor9v3HpAQ=="
+  "signature": "8cyhlvePGRV+OMM072Z/fVB5b7/USN7oKQaXMLL1diN8L6PvaXhOgOOKkCOfb/ojk+vwlhyZtNkJjBeMvoRJDw=="
 }
 ```
 
-`node_id` is the edge node; `sender_peer_id` is its cryptographic identity. Times are Unix seconds. The signature is Ed25519 over `flowstate-traffic-message-v1:` followed by the other fields as JSON with sorted keys and no spaces.
+`node_id` is the edge node; `sender_peer_id` is its cryptographic identity. `timestamp` is Unix seconds and `timestamp_iso` is the same instant as an ISO-8601 string with a UTC offset; a message whose two times differ by more than a second is rejected. `recommended_action` is `NONE`, `MONITOR` or `REROUTE`, derived from the state and score the existing pipeline produced (`Gridlocked` or a score at or above the threshold gives `REROUTE`, `Impeded` gives `MONITOR`). It is advice to the neighbor's people and software; it is not a command, receivers cannot turn it into a signal change, and any other value is rejected. The signature is Ed25519 over `flowstate-traffic-message-v1:` followed by the other fields as JSON with sorted keys and no spaces.
 
 The schema is closed: missing, unknown or out-of-range fields cause rejection. `details` depends on the event type:
 
@@ -316,7 +317,7 @@ All settings are environment variables. The application does not load `.env` fil
 | `P2P_APPROACH_MAP` | empty | `intersection=lane` pairs |
 | `P2P_IDENTITY_FILE` | `data/p2p/<node>.key` | Identity file |
 | `P2P_DATABASE` | `data/p2p/<node>.sqlite3` | Network database |
-| `P2P_TOPIC_STATE`, `_CONGESTION`, `_EVENTS`, `_REROUTING`, `_STATUS` | see [Topics](#topics) | Topic names; must match on all nodes |
+| `P2P_TOPIC_CONGESTION`, `_EVENTS`, `_REROUTING`, `_STATUS` | see [Topics](#topics) | Topic names; must match on all nodes |
 | `CONGESTION_BROADCAST_THRESHOLD` | `80` | Severe-congestion threshold |
 | `P2P_MESSAGE_TTL` | `60` | Seconds a sent message stays valid |
 | `P2P_MAX_TTL` | `300` | Longest accepted lifetime |
@@ -339,6 +340,7 @@ All settings are environment variables. The application does not load `.env` fil
 ```bash
 python -m unittest discover -s tests -v
 python scripts/simulate_p2p.py
+python scripts/demo_two_nodes.py
 ```
 
 The tests start real libp2p nodes on the local machine; no network access is needed. The mDNS test needs multicast.
@@ -357,6 +359,17 @@ The simulation starts three copies of the application as separate processes, dri
 10. The existing monitoring pipeline and dashboard routes stay healthy.
 
 It ends with the number of checks passed and exits with code 0 only if all pass.
+
+### Two-node proof
+
+`python scripts/demo_two_nodes.py` starts exactly two independent application processes and prints the evidence step by step: node 001's Peer ID, node 002's different Peer ID, the libp2p connection (node 002 is given node 001's address and nothing else), the shared `traffic/congestion` subscription, node 001 publishing `CONGESTION_THRESHOLD_EXCEEDED` when its congestion passes 80%, node 002 printing the received event, and both nodes' SQLite and ledger records. The script never carries a message between the nodes; it only pushes generated vehicle detections into node 001. It exits with code 0 only if every step holds.
+
+Running the real application, each node prints one line per event it sends or receives:
+
+```
+[P2P PUBLISHED] CONGESTION_THRESHOLD_EXCEEDED on flowstate-local/traffic/congestion: Gridlocked 100.0% recommended_action=REROUTE at 2026-12-03T06:29:26.868+00:00
+[P2P RECEIVED] CONGESTION_THRESHOLD_EXCEEDED from intersection_001 (peer 12D3KooWFgDN3xZz...): Gridlocked 100.0% recommended_action=REROUTE at 2026-12-03T06:29:26.868+00:00
+```
 
 | Option | Effect |
 |---|---|

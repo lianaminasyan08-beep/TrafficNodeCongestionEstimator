@@ -75,7 +75,8 @@ def report():
 
 
 def reply(value):
-    print("@@" + json.dumps(value, default=str), flush=True)
+    sys.stdout.write("@@" + json.dumps(value, default=str) + "\n")  # one write: no mixing
+    sys.stdout.flush()
 
 
 if __name__ == "__main__":

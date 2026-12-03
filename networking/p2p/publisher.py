@@ -167,7 +167,24 @@ class TrafficEventPublisher:
         metrics = self.current_metrics() or {
             "traffic_state": "Unknown", "congestion_percent": 0.0, "lanes": {}}
         return {"event_type": event_type, "timestamp": now,
-                "expires_at": now + self.settings.message_ttl, "details": details, **metrics}
+                "expires_at": now + self.settings.message_ttl, "details": details,
+                "recommended_action": self._recommended_action(event_type, details, metrics),
+                **metrics}
+
+    def _recommended_action(self, event_type, details, metrics):
+        """Advisory hint for neighbors, derived from values the pipeline already produced.
+
+        It is never a command: receivers only record it and feed it to the
+        advisory layer; no code path leads from it to the signal controller.
+        """
+        if event_type == "REROUTING_RECOMMENDATION":
+            return {"AVOID_ROUTE_TOWARD": "REROUTE", "DIVERT_WITH_CAUTION": "REROUTE",
+                    "HOLD_DIVERSION_LOCAL_CONGESTED": "MONITOR"}.get(details.get("action"), "NONE")
+        state, score = metrics["traffic_state"], metrics["congestion_percent"]
+        if state == "Gridlocked" or (state != "Unknown"
+                                     and score >= self.settings.severe_threshold):
+            return "REROUTE"
+        return "MONITOR" if state == "Impeded" else "NONE"
 
     def _ready(self, key):
         return self.clock() - self._last_sent.get(key, float("-inf")) >= self.settings.cooldown

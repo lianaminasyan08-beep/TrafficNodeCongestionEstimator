@@ -126,7 +126,8 @@ class MessagingTests(Cluster):
                 now = time.time() - age
                 draft = {"event_type": "CONGESTION_THRESHOLD_EXCEEDED", "timestamp": now,
                          "expires_at": now + 60, "details": {"threshold": 80.0},
-                         "traffic_state": "Gridlocked", "congestion_percent": 95.0, "lanes": {}}
+                         "traffic_state": "Gridlocked", "congestion_percent": 95.0, "lanes": {},
+                         "recommended_action": "REROUTE"}
                 return schema.build_message(
                     draft, network_id=self.network_id, peer_id=peer_id, node_id="rogue",
                     intersection_id="rogue", sequence=sequence, private_key=key.private_key)
@@ -192,7 +193,7 @@ class MessagingTests(Cluster):
         probe.settimeout(0.2)
         a = self.node("victim_px")
         hostile_peer(self.node_settings(a), a.addresses[0], hold=0.5, rpcs=[
-            peer_exchange_rpc(a.settings.wire_topic("state"), 5, probe.getsockname()[1])])
+            peer_exchange_rpc(a.settings.wire_topic("events"), 5, probe.getsockname()[1])])
         hits = 0
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:

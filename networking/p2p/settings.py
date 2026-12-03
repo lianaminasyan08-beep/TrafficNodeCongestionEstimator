@@ -10,8 +10,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 DEFAULT_TOPICS = {
-    "state": "traffic/intersection/state",
-    "congestion": "traffic/intersection/congestion",
+    "congestion": "traffic/congestion",
     "events": "traffic/intersection/events",
     "rerouting": "traffic/intersection/rerouting",
     "status": "traffic/network/status",

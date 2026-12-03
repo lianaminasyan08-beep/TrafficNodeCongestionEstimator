@@ -9,6 +9,7 @@ import base64
 import json
 import math
 import uuid
+from datetime import datetime, timezone
 
 from libp2p.peer.id import ID
 
@@ -20,9 +21,13 @@ STATES = ("Fluid", "Impeded", "Gridlocked", "Unknown")
 ACTIONS = ("AVOID_ROUTE_TOWARD", "DIVERT_WITH_CAUTION", "HOLD_DIVERSION_LOCAL_CONGESTED",
            "NOTIFY_ONLY")
 
+# Advisory hint for the receiving node. It is information only: nothing in the
+# application maps it to a signal-control command.
+RECOMMENDED_ACTIONS = ("NONE", "MONITOR", "REROUTE")
+
 # event type -> topic key
 EVENT_TOPICS = {
-    "TRAFFIC_STATE_CHANGED": "state",
+    "TRAFFIC_STATE_CHANGED": "congestion",
     "CONGESTION_THRESHOLD_EXCEEDED": "congestion",
     "VEHICLE_DENSITY_SURGE": "events",
     "EMERGENCY_VEHICLE_REPORTED": "events",
@@ -60,6 +65,30 @@ def _choice(options):
     return check
 
 
+def _iso_time(value):
+    return isinstance(value, str) and iso_to_epoch(value) is not None
+
+
+def iso_to_epoch(value):
+    """Parse an ISO-8601 string with a UTC offset; None when it is not one."""
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    try:
+        return parsed.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def epoch_to_iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(timespec="milliseconds")
+
+
 DETAIL_FIELDS = {
     "TRAFFIC_STATE_CHANGED": {"previous_state": _choice(STATES)},
     "CONGESTION_THRESHOLD_EXCEEDED": {"threshold": _number(0, 100)},
@@ -82,6 +111,8 @@ ENVELOPE_FIELDS = {
     "node_id": _text(64),
     "intersection_id": _text(64),
     "timestamp": _number(0, 1e11),
+    "timestamp_iso": _iso_time,
+    "recommended_action": _choice(RECOMMENDED_ACTIONS),
     "sequence": _integer(1, MAX_SEQUENCE),
     "event_type": _choice(tuple(EVENT_TOPICS)),
     "traffic_state": _choice(STATES),
@@ -104,6 +135,8 @@ def _check_object(value, fields, where):
 
 def check_schema(message):
     _check_object(message, ENVELOPE_FIELDS, "message")
+    if abs(iso_to_epoch(message["timestamp_iso"]) - message["timestamp"]) > 1.0:
+        raise SchemaError("message.timestamp_iso: does not match timestamp")
     for lane_id, lane in message["lanes"].items():
         if not 0 < len(lane_id) <= 64:
             raise SchemaError("lanes: invalid lane id")
@@ -155,8 +188,10 @@ def build_message(draft: dict, *, network_id, peer_id, node_id, intersection_id,
         "node_id": node_id,
         "intersection_id": intersection_id,
         "sequence": sequence,
+        "timestamp_iso": epoch_to_iso(draft["timestamp"]),
         **{key: draft[key] for key in ("event_type", "timestamp", "expires_at", "traffic_state",
-                                       "congestion_percent", "lanes", "details")},
+                                       "congestion_percent", "lanes", "details",
+                                       "recommended_action")},
     }
     return sign(message, private_key)
 

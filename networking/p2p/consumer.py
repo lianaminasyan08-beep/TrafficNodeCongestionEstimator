@@ -9,9 +9,11 @@ MAX_NEIGHBORS = 256
 
 
 class TrafficEventConsumer:
-    def __init__(self, settings, logger, advisor, publisher, node=None, clock=time.time):
+    def __init__(self, settings, logger, advisor, publisher, node=None, clock=time.time,
+                 echo=None):
         self.settings, self.logger, self.advisor = settings, logger, advisor
         self.publisher, self.node, self.clock = publisher, node, clock
+        self.echo = echo             # optional callable(str): shows received events
         self.lock = threading.RLock()
         self.neighbors = {}          # intersection id -> latest report
         self.recommendations = {}    # intersection id -> active recommendation
@@ -29,7 +31,8 @@ class TrafficEventConsumer:
         summary = {"message_id": message["message_id"], "event_type": kind,
                    "intersection_id": message["intersection_id"], "sender": message["node_id"],
                    "state": message["traffic_state"], "score": message["congestion_percent"],
-                   "relevant": relevant}
+                   "recommended_action": message["recommended_action"],
+                   "event_time": message["timestamp_iso"], "relevant": relevant}
         with self.lock:
             self.received += 1
             self.names.pop(sender, None)  # most recently heard peers are kept
@@ -38,6 +41,8 @@ class TrafficEventConsumer:
                 self.names.pop(next(iter(self.names)))
         # Periodic status goes to SQLite only, so it does not bury real events.
         self.logger.record("MESSAGE_RECEIVED", sender, summary, mirror=kind != "NODE_STATUS")
+        if kind != "NODE_STATUS":
+            self._display(message, relevant)
         if self.node is not None and kind != "NODE_STATUS":
             # Same shape the existing dashboard inbox already uses.
             self.node.receive({**message, "type": kind, "sender": message["node_id"],
@@ -51,6 +56,19 @@ class TrafficEventConsumer:
         if kind not in REPORT_EVENTS and kind != "NODE_STATUS":
             return None
         return self._update_neighbor(message)
+
+    def _display(self, message, relevant):
+        """Show an accepted event to the operator. Never lets a display error escape."""
+        if self.echo is None:
+            return
+        try:
+            self.echo(
+                f"[P2P RECEIVED] {message['event_type']} from {message['node_id']} "
+                f"(peer {message['sender_peer_id'][:16]}...): {message['traffic_state']} "
+                f"{message['congestion_percent']}% recommended_action={message['recommended_action']} "
+                f"at {message['timestamp_iso']}{'' if relevant else ' (not a configured neighbor)'}")
+        except Exception:
+            pass
 
     def _update_neighbor(self, message):
         sender, name = message["sender_peer_id"], message["intersection_id"]
