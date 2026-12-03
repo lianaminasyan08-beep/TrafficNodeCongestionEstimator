@@ -43,6 +43,7 @@ class Node:
         self.real_video = real_video
         self.port = free_port()
         self.process = None
+        self.console = []  # every non-protocol line the node printed
 
     def start(self, mdns, bootstrap=""):
         env = {key: value for key, value in os.environ.items()
@@ -63,7 +64,8 @@ class Node:
         self.process = subprocess.Popen(
             [sys.executable, str(ROOT / "scripts" / "sim_node.py")], cwd=ROOT, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True)
-        threading.Thread(target=self._read, args=(self.process, self.replies), daemon=True).start()
+        threading.Thread(target=self._read, args=(self.process, self.replies, self.console),
+                         daemon=True).start()
         ready = self._next(90)
         if not ready.get("ready"):
             raise RuntimeError(f"{self.name} did not start: {ready}")
@@ -71,10 +73,12 @@ class Node:
         return self
 
     @staticmethod
-    def _read(process, replies):
+    def _read(process, replies, console):
         for line in process.stdout:
             if line.startswith("@@"):
                 replies.put(json.loads(line[2:]))
+            else:
+                console.append(line.rstrip())
 
     def _next(self, timeout=30):
         try:
@@ -206,7 +210,8 @@ def run(folder, use_mdns, real_video):
                 return schema.build_message(
                     {"event_type": "CONGESTION_THRESHOLD_EXCEEDED", "timestamp": now,
                      "expires_at": now + 60, "details": {"threshold": 80.0},
-                     "traffic_state": "Gridlocked", "congestion_percent": 99.0, "lanes": {}},
+                     "traffic_state": "Gridlocked", "congestion_percent": 99.0, "lanes": {},
+                     "recommended_action": "REROUTE"},
                     network_id=network_id, peer_id=peer_id, node_id="rogue",
                     intersection_id="rogue", sequence=sequence, private_key=key.private_key)
             topic = settings.wire_topic("congestion")

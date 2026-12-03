@@ -7,6 +7,7 @@ network, and a networking failure is contained in the background thread.
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
 
@@ -60,7 +61,7 @@ class Libp2pNetwork:
             self._validator = MessageValidator(self.settings, replay)
             self.consumer = TrafficEventConsumer(
                 self.settings, self.logger, RerouteAdvisor(self.settings), self.publisher,
-                self.node)
+                self.node, echo=_console)
         except Exception as error:
             self.state, self.last_error = "failed", str(error)
             log.error("P2P networking is disabled; traffic monitoring continues. %s", error)
@@ -108,6 +109,7 @@ class Libp2pNetwork:
                 result["known_peers"] = monitor.retry_state()
             if pubsub:
                 result["mesh"] = pubsub.mesh_size()
+                result["subscribed_topics"] = sorted(pubsub.topics.values())
         except RuntimeError:  # changed while being read from another thread
             pass
         return result
@@ -183,6 +185,10 @@ class Libp2pNetwork:
                         self.state, self.last_error = "running", None
                         self._ready.set()
                         log.info("P2P node ready. Bootstrap address: %s", self.addresses[0])
+                        _console(f"[P2P READY] node={self.settings.node_id} peer_id={self.peer_id}")
+                        _console(f"[P2P READY] listening on {self.addresses[0]}")
+                        for topic in manager.topics.values():
+                            _console(f"[P2P SUBSCRIBED] {topic}")
                         while not self._stop.is_set():
                             await trio.sleep(0.1)
                         nursery.cancel_scope.cancel()
@@ -242,10 +248,26 @@ class Libp2pNetwork:
                                {"operation": "publish", "error": type(error).__name__})
             return
         self.published += 1
+        if message["event_type"] != "NODE_STATUS":
+            _console(f"[P2P PUBLISHED] {message['event_type']} on {self.settings.wire_topic(schema.EVENT_TOPICS[message['event_type']])}: "
+                     f"{message['traffic_state']} {message['congestion_percent']}% "
+                     f"recommended_action={message['recommended_action']} at {message['timestamp_iso']}")
         self.logger.record("MESSAGE_PUBLISHED", self.peer_id, {
             "message_id": message["message_id"], "event_type": message["event_type"],
-            "state": message["traffic_state"], "score": message["congestion_percent"]},
+            "state": message["traffic_state"], "score": message["congestion_percent"],
+            "recommended_action": message["recommended_action"],
+            "event_time": message["timestamp_iso"]},
             mirror=message["event_type"] != "NODE_STATUS")
+
+
+def _console(line):
+    """Print one operator-facing line; a closed or broken stdout must not affect the node."""
+    try:
+        # One write call, so lines from the network thread and the application never mix.
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+    except Exception:
+        pass
 
 
 def _root_cause(error):

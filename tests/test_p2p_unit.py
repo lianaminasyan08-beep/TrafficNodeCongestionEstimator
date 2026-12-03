@@ -73,6 +73,7 @@ class Base(unittest.TestCase):
                        "action": "NOTIFY_ONLY", "reason": "z"}}[event_type]
         draft = {"event_type": event_type, "timestamp": now, "expires_at": now + 60,
                  "details": details, "traffic_state": state, "congestion_percent": score,
+                 "recommended_action": "REROUTE",
                  "lanes": {"lane_1": {"vehicle_count": 4, "occupancy": 90.0, "score": 93.0}}}
         built = schema.build_message(
             draft, network_id="flowstate-local", peer_id=peer_id_of(key), node_id=intersection,
@@ -102,8 +103,37 @@ class SchemaAndValidationTests(Base):
         accepted = self.validator.validate(schema.encode(message), self.topic, self.peer)
         for field in ("message_id", "protocol_version", "sender_peer_id", "node_id",
                       "intersection_id", "timestamp", "sequence", "event_type", "traffic_state",
-                      "congestion_percent", "lanes", "expires_at", "signature"):
+                      "congestion_percent", "lanes", "expires_at", "signature",
+                      "timestamp_iso", "recommended_action"):
             self.assertIn(field, accepted)
+
+    def test_iso_time_and_recommended_action_are_validated(self):
+        good = self.message(self.key)
+        self.assertEqual(schema.iso_to_epoch(good["timestamp_iso"]) // 1, good["timestamp"] // 1)
+        for changes in ({"timestamp_iso": "yesterday"},
+                        {"timestamp_iso": "2026-12-02T10:00:00"},       # no UTC offset
+                        {"timestamp_iso": "2020-01-01T00:00:00+00:00"},  # disagrees with timestamp
+                        {"recommended_action": "OPEN_ALL_GREEN"},         # a command, not advice
+                        {"recommended_action": None}):
+            bad = schema.sign({**good, **changes}, self.key.private_key)
+            self.assertEqual(self.reason(bad), "invalid_schema", changes)
+
+    def test_recommended_action_follows_published_state(self):
+        publisher = TrafficEventPublisher(self.config)
+        for state, score, expected in (("Gridlocked", 86.5, "REROUTE"), ("Impeded", 50.0, "MONITOR"),
+                                       ("Fluid", 10.0, "NONE"), ("Fluid", 85.0, "REROUTE")):
+            publisher.metrics = {"traffic_state": state, "congestion_percent": score, "lanes": {}}
+            publisher._observed_at = publisher.clock()
+            self.assertEqual(publisher._draft("NODE_STATUS", {})["recommended_action"], expected)
+
+    def test_default_congestion_topic_is_traffic_congestion(self):
+        self.assertEqual(self.config.topics["congestion"], "traffic/congestion")
+        self.assertEqual(self.topic, "flowstate-local/traffic/congestion")
+        for kind in ("TRAFFIC_STATE_CHANGED", "CONGESTION_THRESHOLD_EXCEEDED"):
+            self.assertEqual(self.config.topics[schema.EVENT_TOPICS[kind]], "traffic/congestion")
+        message = self.message(self.key, event_type="TRAFFIC_STATE_CHANGED")
+        self.assertEqual(self.validator.validate(schema.encode(message), self.topic, self.peer)
+                         ["event_type"], "TRAFFIC_STATE_CHANGED")
 
     def test_duplicate_is_rejected(self):
         message = self.message(self.key)
@@ -177,7 +207,7 @@ class SchemaAndValidationTests(Base):
         self.assertEqual(self.reason(self.message(self.key, network_id="another-region")),
                          "wrong_network")
         self.assertEqual(self.reason(self.message(self.key),
-                                     topic=self.config.wire_topic("state")), "wrong_topic")
+                                     topic=self.config.wire_topic("events")), "wrong_topic")
 
     def test_per_peer_rate_limit_does_not_affect_other_peers(self):
         validator = MessageValidator(self.settings(P2P_RATE_BURST=3, P2P_RATE_PER_SECOND=0.001),
@@ -286,6 +316,22 @@ class CoordinationTests(Base):
     def recommend(self, state, score):
         self.publisher.observe(*traffic(state, score))
         return self.consumer.handle(self.message(self.key))
+
+    def test_received_event_is_displayed_and_display_errors_are_contained(self):
+        lines = []
+        self.consumer.echo = lines.append
+        self.consumer.handle(self.message(self.key))
+        self.assertEqual(len(lines), 1)
+        for expected in ("[P2P RECEIVED]", "CONGESTION_THRESHOLD_EXCEEDED", "Gridlocked",
+                         "recommended_action=REROUTE", "intersection_A"):
+            self.assertIn(expected, lines[0])
+        self.consumer.handle(self.message(self.key, event_type="NODE_STATUS", sequence=2))
+        self.assertEqual(len(lines), 1)  # periodic status is not announced
+
+        def broken(_):
+            raise OSError("stdout closed")
+        self.consumer.echo = broken
+        self.consumer.handle(self.message(self.key, sequence=3))  # must not raise
 
     def test_recommendation_depends_on_local_traffic(self):
         for state, score, action in (
